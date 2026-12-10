@@ -193,6 +193,7 @@ The config file lives in the root of your backup repository. It controls what ge
 | `claude_dir` | string | Path to Claude Code data directory (`~` is expanded) |
 | `include_sessions` | boolean | Whether to back up session data per project: `.jsonl` transcripts, subagent transcripts, and tool results. Turning it off stops new copies but leaves anything already in the backup |
 | `include_todos` | boolean | Whether to back up per-session todo state |
+| `session_max_mb` | number | Optional, default `90`. Session `.jsonl` files larger than this many megabytes are skipped with a warning, because GitHub rejects pushes containing a file over 100 MB. `0` means no limit. A skipped file that is already in the backup is left as it was |
 | `projects` | string[] | Patterns matched against directory names in `~/.claude/projects/` (see below) |
 | `git_auto_push` | boolean | Push to remote after each backup commit |
 | `git_remote` | string | Git remote name for auto-push |
@@ -484,6 +485,12 @@ winget install jqlang.jq
 scoop install jq
 ```
 
+### Push fails with "this exceeds GitHub's file size limit"
+
+**Problem:** The backup commits locally but the push is rejected (`GH001: Large files detected`, or a file "larger than 100.00 MB"). A single session transcript has grown past GitHub's 100 MB per-file limit.
+
+**Solution:** `backup.sh` skips session files over `session_max_mb` (default 90) and warns by name, so this should not start happening. If a file that size was committed before you had this limit, the push keeps failing until it is out of your unpushed commits. Run `git reset --soft origin/main`, then put the file back to its last pushed version with `git restore --staged --worktree <file>` (or drop it with `git rm -f <file>` if it was never pushed), and commit again. To change the limit, set `"session_max_mb"` in `backup-config.json`.
+
 ### Session files are very large
 
 **Problem:** Backup repository grows quickly due to `.jsonl` session transcripts
@@ -736,6 +743,10 @@ v2.1 adds scheduled-tasks, subagent transcripts, tool-result payloads, and futur
 **A:** Files already identical to the backup are left alone. Any other existing file is copied to a timestamped backup before it is overwritten (e.g., `settings.json.backup.20260305_140000`), so you can roll back by copying the `.backup.*` file over the restored version. Two files are merged rather than overwritten: `settings.json` and `~/.claude.json` (MCP servers); `--settings-replace` and `--mcp-replace` overwrite them instead. See [restore.sh](#restoresh).
 
 ## Changelog
+
+### Unreleased
+
+- **New: `session_max_mb` limit on session transcripts.** `backup.sh` now skips any session `.jsonl` larger than `session_max_mb` (default 90 MB; `0` turns the limit off) and logs a warning that names the file. GitHub refuses a push that contains a file over 100 MB, and a single long-running session can grow past that. When it did, the commit succeeded locally but every push after it failed, so the off-machine copy went stale until someone noticed. A skipped session is not removed from the backup: a copy that is already there stays as it was. Existing configs need no change.
 
 ### v2.6.0 (2026-11-10)
 
