@@ -9,13 +9,18 @@
 # scheduled-tasks), todos, and per-project data including
 # subagent transcripts and tool-result payloads.
 #
-# Usage: bash backup.sh [backup-directory] [--fast] [--status] [--force] [--sanitize <output-directory>]
+# Usage: bash backup.sh [backup-directory] [--fast] [--status] [--force] [--no-commit] [--sanitize <output-directory>]
 #
 #   --fast   Detect changes by size + mtime instead of a full byte compare.
 #            Much faster over large, mostly-unchanged data (session transcripts).
 #            See is_unchanged() for the trade-off. Default is byte-exact (cmp).
 #   --status Print a health readout (last commit, remote sync, repo + .git size)
 #            for the backup directory and exit without backing up.
+#   --no-commit
+#            Stage the changes (the secret scan and manifest still run) but do
+#            not commit or push. For setups where commits must be made by hand,
+#            such as a required signing key whose passphrase prompt cannot be
+#            answered by a scheduled job. Commit the staged changes yourself.
 #
 # Fully non-interactive — safe for cron.
 
@@ -43,6 +48,7 @@ NC='\033[0m'
 FAST_COMPARE=false   # --fast: size+mtime change detection instead of byte-exact cmp
 STATUS_MODE=false    # --status: print a health readout and exit
 FORCE_HOST=false     # --force: run even if the config's "host" is another machine
+NO_COMMIT=false      # --no-commit: stage only, skip the commit and push
 COUNTS_GLOBAL=0
 COUNTS_MCP=0
 COUNTS_SKILLS=0
@@ -1103,6 +1109,10 @@ main() {
                 STATUS_MODE=true
                 shift
                 ;;
+            --no-commit)
+                NO_COMMIT=true
+                shift
+                ;;
             --force)
                 FORCE_HOST=true
                 shift
@@ -1219,6 +1229,8 @@ main() {
     # Check if there are staged changes
     if git diff --cached --quiet 2>/dev/null; then
         log_info "No changes detected, nothing to commit"
+    elif [ "$NO_COMMIT" = "true" ]; then
+        log_info "Changes staged (--no-commit); commit and push them yourself"
     else
         local timestamp
         timestamp=$(date '+%Y-%m-%d %H:%M:%S')
@@ -1248,7 +1260,11 @@ main() {
     echo ""
     local last_hash
     last_hash=$(git rev-parse --short HEAD 2>/dev/null || echo "N/A")
-    log_info "Backup complete. Last commit: $last_hash"
+    if [ "$NO_COMMIT" = "true" ] && ! git diff --cached --quiet 2>/dev/null; then
+        log_info "Backup complete. Changes staged, not committed. HEAD: $last_hash"
+    else
+        log_info "Backup complete. Last commit: $last_hash"
+    fi
 
     # A failed auto-push means the disaster-recovery copy is stale. Exit non-zero
     # so the Windows observability layer (LastTaskResult / watchdog) reflects
