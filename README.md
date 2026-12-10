@@ -283,7 +283,7 @@ Usage: bash init.sh [backup-directory]
 #### backup.sh
 
 ```
-Usage: bash backup.sh [backup-directory] [--fast] [--status] [--force] [--sanitize <output-directory>]
+Usage: bash backup.sh [backup-directory] [--fast] [--status] [--force] [--no-commit] [--sanitize <output-directory>]
 ```
 
 - Reads `backup-config.json` from the backup directory
@@ -296,6 +296,7 @@ Usage: bash backup.sh [backup-directory] [--fast] [--status] [--force] [--saniti
 - `--sanitize <output-directory>` produces a credential-free export in the given directory (see [Sanitized Export](#sanitized-export-for-sharing))
 - `--fast` detects changes by **size + modified-time** instead of reading every byte — much faster over a large, mostly-unchanged corpus (session transcripts). Opt-in; the default stays byte-exact. Trade-off: a content change that preserves *both* size and mtime isn't detected (safe for Claude's append-only session/todo files). The first `--fast` run re-copies once to stamp preserved mtimes, then subsequent runs are fast.
 - `--status` prints a health readout (last commit, total commits, remote sync, working-tree + `.git` size) for the backup directory and exits without backing up
+- `--no-commit` does everything except commit and push: it copies, runs the secret scan, writes the manifest, and stages the result, then stops. Use it when commits have to be made by hand, for example when your git setup requires signed commits and the signing key's passphrase prompt cannot be answered by a scheduled job. Commit the staged changes yourself afterward (`git -C <backup-directory> commit -m "Backup"`). `git_auto_push` is ignored for that run
 - `--force` runs even when the config's `host` names a different machine
 - Writes `backup-manifest.json` (hostname, OS, Claude Code version, script version, timestamp) to the repo root. `restore.sh` prints it and warns when the backup came from a different machine
 
@@ -736,6 +737,10 @@ v2.1 adds scheduled-tasks, subagent transcripts, tool-result payloads, and futur
 **A:** Files already identical to the backup are left alone. Any other existing file is copied to a timestamped backup before it is overwritten (e.g., `settings.json.backup.20260305_140000`), so you can roll back by copying the `.backup.*` file over the restored version. Two files are merged rather than overwritten: `settings.json` and `~/.claude.json` (MCP servers); `--settings-replace` and `--mcp-replace` overwrite them instead. See [restore.sh](#restoresh).
 
 ## Changelog
+
+### Unreleased
+
+- **New: `backup.sh --no-commit`.** Copies, runs the secret scan, writes the manifest, and stages the changes, but does not commit or push (`git_auto_push` is ignored for that run). For setups where commits must be made by hand, such as a required signing key whose passphrase prompt a scheduled job cannot answer; the job now stages the backup and you commit it. Because the scan and the manifest still run before the stop, the staged content is the same as what a normal run would have committed. A run with nothing to back up still reports "No changes detected". Default behavior is unchanged.
 
 ### v2.6.0 (2026-11-10)
 

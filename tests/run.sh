@@ -249,6 +249,53 @@ JSON
         || fail "unexpected sanitized args: $args"
 }
 
+# ─── --no-commit: stage only, for setups that must commit by hand ──
+
+run_backup_no_commit() {
+    bash "$BACKUP_SH" "$BACKUP_REPO" --no-commit > "$SANDBOX/backup.log" 2>&1 \
+        || fail "backup.sh --no-commit exited non-zero: $(tail -n 3 "$SANDBOX/backup.log")"
+}
+
+test_no_commit_stages_changes_without_committing() {
+    write_config '.'
+    run_backup_no_commit
+    [ "$(git -C "$BACKUP_REPO" log --oneline 2>/dev/null | wc -l | tr -d ' ')" = "0" ] \
+        || fail "--no-commit made a commit"
+    local staged
+    staged=$(git -C "$BACKUP_REPO" diff --cached --name-only)
+    assert_contains "$staged" "^global/CLAUDE\.md$"
+    assert_contains "$staged" "^backup-manifest\.json$"
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "Changes staged \(--no-commit\)"
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "Changes staged, not committed"
+}
+
+test_no_commit_does_not_push_even_with_auto_push_on() {
+    write_config '.git_auto_push = true | .git_remote = "nowhere"'
+    run_backup_no_commit
+    if strip_color "$SANDBOX/backup.log" | grep -qE 'Pushing to|Push (successful|failed)'; then
+        fail "--no-commit attempted a push: $(grep -E 'Pushing to|Push ' "$SANDBOX/backup.log")"
+    fi
+}
+
+test_no_commit_changes_can_be_committed_by_hand() {
+    write_config '.'
+    run_backup_no_commit
+    git -C "$BACKUP_REPO" commit -q -m 'by hand' || fail "the staged changes could not be committed"
+    assert_contains "$(git -C "$BACKUP_REPO" show --name-only --format= HEAD)" "global/CLAUDE\.md"
+    run_backup
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "No changes detected"
+}
+
+test_no_commit_reports_no_changes_when_nothing_changed() {
+    write_config '.'
+    run_backup
+    run_backup_no_commit
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "No changes detected"
+    if strip_color "$SANDBOX/backup.log" | grep -q 'Changes staged'; then
+        fail "claimed staged changes on a no-op run"
+    fi
+}
+
 # ─── Host guard (issue #20) and manifest (issue #19) ───────────────
 
 this_host() { uname -n | tr -d '\r' | cut -d. -f1; }
