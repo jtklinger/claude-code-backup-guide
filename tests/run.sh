@@ -163,6 +163,82 @@ test_restore_honors_todos_false() {
     assert_missing "$HOME/.claude/todos/todo.json"
 }
 
+# ─── plugin_data_max_file_mb: skip regenerable multi-MB plugin caches ──
+
+PLUGIN_DATA_SRC() { echo "$HOME/.claude/plugins/data/some-plugin"; }
+
+# Sparse files: they report a size without writing that much data.
+seed_plugin_data() {
+    mkdir -p "$(PLUGIN_DATA_SRC)/cache"
+    echo 'prefs' > "$(PLUGIN_DATA_SRC)/prefs.json"
+    truncate -s 3M "$(PLUGIN_DATA_SRC)/cache/blob.bin"
+}
+
+test_oversized_plugin_data_file_is_skipped_with_warning() {
+    seed_plugin_data
+    write_config '.plugin_data_max_file_mb = 2'
+    run_backup
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/prefs.json"
+    assert_missing "$BACKUP_REPO/plugins/data/some-plugin/cache/blob.bin"
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "skipped 1 file\(s\) over 2 MB"
+}
+
+test_oversized_plugin_data_copy_from_earlier_run_is_removed() {
+    seed_plugin_data
+    write_config '.plugin_data_max_file_mb = 0'
+    run_backup
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/cache/blob.bin"
+    write_config '.plugin_data_max_file_mb = 2'
+    run_backup
+    assert_missing "$BACKUP_REPO/plugins/data/some-plugin/cache/blob.bin"
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/prefs.json"
+}
+
+test_plugin_data_max_file_mb_zero_means_no_limit() {
+    seed_plugin_data
+    write_config '.plugin_data_max_file_mb = 0'
+    run_backup
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/cache/blob.bin"
+}
+
+test_default_plugin_data_limit_is_25_mb() {
+    mkdir -p "$(PLUGIN_DATA_SRC)"
+    truncate -s 24M "$(PLUGIN_DATA_SRC)/under.bin"
+    truncate -s 26M "$(PLUGIN_DATA_SRC)/over.bin"
+    write_config 'del(.plugin_data_max_file_mb)'
+    run_backup
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/under.bin"
+    assert_missing "$BACKUP_REPO/plugins/data/some-plugin/over.bin"
+}
+
+test_invalid_plugin_data_max_file_mb_is_refused() {
+    write_config '.plugin_data_max_file_mb = "lots"'
+    if bash "$BACKUP_SH" "$BACKUP_REPO" > "$SANDBOX/backup.log" 2>&1; then
+        fail "backup.sh should have exited non-zero"
+    fi
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "plugin_data_max_file_mb must be a whole number"
+}
+
+# The same limit applies when rsync is not installed. PATH is rebuilt from
+# symlinks to every tool in the current PATH except rsync.
+test_oversized_plugin_data_file_is_skipped_without_rsync() {
+    seed_plugin_data
+    write_config '.plugin_data_max_file_mb = 2'
+    local bin="$SANDBOX/no-rsync-bin" dir tool
+    mkdir -p "$bin"
+    for dir in $(echo "$PATH" | tr ':' ' '); do
+        for tool in "$dir"/*; do
+            [ -x "$tool" ] && [ -f "$tool" ] && [ "$(basename "$tool")" != rsync ] \
+                && ln -s "$tool" "$bin/$(basename "$tool")" 2>/dev/null
+        done
+    done
+    PATH="$bin" "$BASH" "$BACKUP_SH" "$BACKUP_REPO" > "$SANDBOX/backup.log" 2>&1 \
+        || fail "backup.sh exited non-zero without rsync: $(tail -n 3 "$SANDBOX/backup.log")"
+    assert_exists "$BACKUP_REPO/plugins/data/some-plugin/prefs.json"
+    assert_missing "$BACKUP_REPO/plugins/data/some-plugin/cache/blob.bin"
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "skipped 1 file\(s\) over 2 MB"
+}
+
 # ─── Core behavior (issue #4) ──────────────────────────────────────
 
 test_round_trip_restores_identical_tree() {

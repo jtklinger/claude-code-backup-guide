@@ -197,6 +197,7 @@ The config file lives in the root of your backup repository. It controls what ge
 | `git_auto_push` | boolean | Push to remote after each backup commit |
 | `git_remote` | string | Git remote name for auto-push |
 | `git_branch` | string | Git branch name for auto-push |
+| `plugin_data_max_file_mb` | number | Optional, default `25`. Files in `~/.claude/plugins/data/` larger than this many megabytes are skipped with a warning, since some plugins keep multi-gigabyte caches and downloads there and GitHub rejects a push containing a file over 100 MB. `0` means no limit. A copy of such a file left in the backup by an earlier run is removed |
 
 **Project directory names** use Claude Code's encoding scheme where path separators become dashes (e.g., `C--Users-me-projects-myproject` represents `C:/Users/me/projects/myproject`). The `init.sh` script handles this mapping for you.
 
@@ -736,6 +737,10 @@ v2.1 adds scheduled-tasks, subagent transcripts, tool-result payloads, and futur
 **A:** Files already identical to the backup are left alone. Any other existing file is copied to a timestamped backup before it is overwritten (e.g., `settings.json.backup.20260305_140000`), so you can roll back by copying the `.backup.*` file over the restored version. Two files are merged rather than overwritten: `settings.json` and `~/.claude.json` (MCP servers); `--settings-replace` and `--mcp-replace` overwrite them instead. See [restore.sh](#restoresh).
 
 ## Changelog
+
+### Unreleased
+
+- **New: `plugin_data_max_file_mb` limit on plugin data.** `backup_plugin_data()` now skips any single file under `~/.claude/plugins/data/` larger than `plugin_data_max_file_mb` (default 25 MB; `0` turns the limit off), logs how many files and how many MB it skipped, and removes any copy of such a file that an earlier run left in the backup. Some plugins keep regenerable caches and downloads in their data directory, and those can reach multiple gigabytes. That made the backup repo huge, and it blocks pushes once a single file passes GitHub's 100 MB limit. This replaces the old 50 MB warning, which told you to "set `plugin_data_max_mb` in config", a setting that never existed. Works the same with or without `rsync`. Existing configs need no change.
 
 ### v2.6.0 (2026-11-10)
 
