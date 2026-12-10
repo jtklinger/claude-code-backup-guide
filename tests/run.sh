@@ -129,6 +129,54 @@ test_sessions_false_skips_all_session_data() {
     assert_missing "$PROJECT_BACKUP/tool-results"
 }
 
+# ─── session_max_mb: keep one huge transcript from blocking every push ─
+
+# Sparse file: reports 3 MB without writing 3 MB of data.
+make_big_session() { truncate -s 3M "$HOME/.claude/projects/-home-me-proj/big.jsonl"; }
+
+test_oversized_session_is_skipped_with_warning() {
+    make_big_session
+    write_config '.session_max_mb = 2'
+    run_backup
+    assert_missing "$PROJECT_BACKUP/sessions/big.jsonl"
+    assert_exists "$PROJECT_BACKUP/sessions/sess-1.jsonl"
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "Skipping big\.jsonl: 3 MB is over the 2 MB session_max_mb"
+}
+
+test_oversized_session_keeps_copy_already_in_backup() {
+    write_config '.session_max_mb = 2'
+    echo 'small' > "$HOME/.claude/projects/-home-me-proj/big.jsonl"
+    run_backup
+    make_big_session
+    run_backup
+    [ "$(cat "$PROJECT_BACKUP/sessions/big.jsonl")" = "small" ] \
+        || fail "the earlier backed-up copy was replaced or removed"
+}
+
+test_session_max_mb_zero_means_no_limit() {
+    make_big_session
+    write_config '.session_max_mb = 0'
+    run_backup
+    assert_exists "$PROJECT_BACKUP/sessions/big.jsonl"
+}
+
+test_default_session_limit_is_90_mb() {
+    truncate -s 89M "$HOME/.claude/projects/-home-me-proj/under.jsonl"
+    truncate -s 91M "$HOME/.claude/projects/-home-me-proj/over.jsonl"
+    write_config 'del(.session_max_mb)'
+    run_backup
+    assert_exists "$PROJECT_BACKUP/sessions/under.jsonl"
+    assert_missing "$PROJECT_BACKUP/sessions/over.jsonl"
+}
+
+test_invalid_session_max_mb_is_refused() {
+    write_config '.session_max_mb = "lots"'
+    if bash "$BACKUP_SH" "$BACKUP_REPO" > "$SANDBOX/backup.log" 2>&1; then
+        fail "backup.sh should have exited non-zero"
+    fi
+    assert_contains "$(strip_color "$SANDBOX/backup.log")" "session_max_mb must be a whole number"
+}
+
 test_todos_false_skips_todos() {
     write_config '.include_todos = false'
     run_backup

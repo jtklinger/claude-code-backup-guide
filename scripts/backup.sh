@@ -158,6 +158,14 @@ parse_config() {
     # Not `// true`: jq's // also replaces an explicit false.
     INCLUDE_SESSIONS=$(jq -r 'if .include_sessions == null then true else .include_sessions end' "$config_file" | tr -d '\r')
     INCLUDE_TODOS=$(jq -r 'if .include_todos == null then true else .include_todos end' "$config_file" | tr -d '\r')
+    # Largest session .jsonl (MB) that is backed up; 0 means no limit.
+    SESSION_MAX_MB=$(jq -r '.session_max_mb // 90' "$config_file" | tr -d '\r')
+    case "$SESSION_MAX_MB" in
+        ''|*[!0-9]*)
+            log_error "session_max_mb must be a whole number of megabytes (0 for no limit), got: $SESSION_MAX_MB"
+            exit 1
+            ;;
+    esac
     GIT_AUTO_PUSH=$(jq -r '.git_auto_push // false' "$config_file" | tr -d '\r')
     GIT_REMOTE=$(jq -r '.git_remote // "origin"' "$config_file" | tr -d '\r')
     GIT_BRANCH=$(jq -r '.git_branch // "main"' "$config_file" | tr -d '\r')
@@ -581,6 +589,18 @@ backup_projects() {
                 for src_file in "$source_dir"/*.jsonl; do
                     local basename
                     basename=$(basename "$src_file")
+                    # GitHub rejects a push that contains any file over 100 MB, so
+                    # one long-running session can make every later push fail.
+                    # Skip an oversized transcript, leave any copy that is already
+                    # in the backup as it was, and say so.
+                    if [ "$SESSION_MAX_MB" -gt 0 ]; then
+                        local session_bytes
+                        session_bytes=$(stat -c '%s' "$src_file" 2>/dev/null || stat -f '%z' "$src_file" 2>/dev/null)
+                        if [ "${session_bytes:-0}" -gt $((SESSION_MAX_MB * 1024 * 1024)) ]; then
+                            log_warn "    Skipping $basename: $((session_bytes / 1024 / 1024)) MB is over the $SESSION_MAX_MB MB session_max_mb limit"
+                            continue
+                        fi
+                    fi
                     copy_if_changed "$src_file" "$sessions_dest/$basename"
                     ((session_count++)) || true
                 done
